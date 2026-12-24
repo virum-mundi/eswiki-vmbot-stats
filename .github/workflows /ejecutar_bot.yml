@@ -3,6 +3,9 @@ name: Run VMBot-Stats
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: vm-stats-bot
   cancel-in-progress: false
@@ -14,11 +17,11 @@ jobs:
     env:
       PYWIKIBOT_DIR: ${{ github.workspace }}
       WP_PASSWORD: ${{ secrets.WP_PASSWORD }}
-      PYTHONUNBUFFERED: "1"      
+      PYTHONUNBUFFERED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -43,20 +46,20 @@ jobs:
               f.write("('VMBot-Stats', BotPassword('admin_stats', %r))\n" % pw)
           os.chmod('user-password.py', 0o600)
           EOF
-        
-      - name: Run stats t2 (tabla estado tab)
+
+      - name: Run stats t2
         run: python vmbot_stats_t2.py
         continue-on-error: true
 
-      - name: Auditoría anual (t1)
+      - name: Annual audit t1
         run: python vmbot_stats_t1_audit.py
         continue-on-error: true
 
-      - name: Run vbeta (ver. beta del TAB y VEC en t1)
+      - name: Run vbeta
         if: ${{ !cancelled() }}
         run: python vmbot_stats_t1_vbeta.py
         continue-on-error: true
 
-      - name: Run stats t1 (tabla estadísticas sysops ** ahora integra la auditoría mensual y el panel de control)
+      - name: Run stats t1
         if: ${{ !cancelled() }}
         run: python vmbot_stats_t1.py

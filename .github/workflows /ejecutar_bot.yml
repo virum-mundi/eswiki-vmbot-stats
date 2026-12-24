@@ -1,0 +1,62 @@
+name: Run VMBot-Stats
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: vm-stats-bot
+  cancel-in-progress: false
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYWIKIBOT_DIR: ${{ github.workspace }}
+      WP_PASSWORD: ${{ secrets.WP_PASSWORD }}
+      PYTHONUNBUFFERED: "1"      
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pywikibot wikitextparser
+
+      - name: Create Pywikibot config
+        run: |
+          python - <<'EOF'
+          import os
+          pw = os.environ['WP_PASSWORD']
+          with open('user-config.py', 'w', encoding='utf-8') as f:
+              f.write("family = 'wikipedia'\n")
+              f.write("mylang = 'es'\n")
+              f.write("usernames['wikipedia']['es'] = 'VMBot-Stats'\n")
+              f.write("password_file = 'user-password.py'\n")
+              f.write("user_agent_description = 'operator contact: https://es.wikipedia.org/wiki/Usuario:VMBot-Stats'\n")
+              f.write("put_throttle = 2\n")
+          with open('user-password.py', 'w', encoding='utf-8') as f:
+              f.write("('VMBot-Stats', BotPassword('admin_stats', %r))\n" % pw)
+          os.chmod('user-password.py', 0o600)
+          EOF
+        
+      - name: Run stats t2 (tabla estado tab)
+        run: python vmbot_stats_t2.py
+        continue-on-error: true
+
+      - name: Auditoría anual (t1)
+        run: python vmbot_stats_t1_audit.py
+        continue-on-error: true
+
+      - name: Run vbeta (ver. beta del TAB y VEC en t1)
+        if: ${{ !cancelled() }}
+        run: python vmbot_stats_t1_vbeta.py
+        continue-on-error: true
+
+      - name: Run stats t1 (tabla estadísticas sysops ** ahora integra la auditoría mensual y el panel de control)
+        if: ${{ !cancelled() }}
+        run: python vmbot_stats_t1.py

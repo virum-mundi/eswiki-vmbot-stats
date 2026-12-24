@@ -14,7 +14,7 @@ import wikitextparser as wtp
 from vmbot_stats_panel_arch import archivar_si_procede, poner_año_título
 from vmbot_stats_config import (PANEL, LOG_DASHBRD, TABLA_STATS, TABLA_ESTADO, PAGINA_VEC, LOG_TOTALES, CATEGORIA_CDB, PREFIJO_CDB, CATEGORIA_CAB, PREFIJO_CAB, COLUMNA_VBETA)
 
-Tras las modificaciones para ahorrar recursos.
+# Tras las modificaciones para ahorrar recursos.
 
 # Las tarjetas superiores ya NO se escriben en el panel: sus valores están en los casos del {{#switch:}} de dashlog.
 # El BOT solo escribe 1A, 2A, 5A y 8A. Los demás casos son fórmulas de la wiki, no se toca desde aquí (si un caso contiene {{, _poner_caso no lo escribe).

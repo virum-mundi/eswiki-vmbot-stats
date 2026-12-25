@@ -612,7 +612,8 @@ def _calcular(nombre, función, *args):
         print(f" -> {nombre}: ERROR ({e}). No se actualiza.")
         return None
 
-def main():
+def main(completo=True):
+    """ completo=False: solo las tarjetas superiores (las estadísticas se actualizan una vez al día). """
     global _modificaciones
     _modificaciones = 0
     _hora["t"] = None
@@ -639,10 +640,12 @@ def main():
         return False
 
     nuevo = _anotar_cambio(texto, poner_año_título(texto, año_actual))   # el año del título pasa al actual
-    for nombre, función in (("tarjetas superiores (TAB, VEC, CDB, MISC)", lambda t: actualizar_tarjetas(t, valores)),
-                            ("acciones de los registros (borr, ocul, bloq, prot, flag, ranking)", actualizar_registros),
-                            ("ediciones administrativas (tabv, rcdb, desb, otro)", actualizar_admin),
-                            ("ediciones manuales de los últimos 30 días (u41-u43)", actualizar_manuales_30d)):
+    pasos = [("tarjetas superiores (TAB, VEC, CDB, MISC)", lambda t: actualizar_tarjetas(t, valores))]
+    if completo:        # estadísticas: solo en la pasada diaria
+        pasos += [("acciones de los registros (borr, ocul, bloq, prot, flag, ranking)", actualizar_registros),
+                  ("ediciones administrativas (tabv, rcdb, desb, otro)", actualizar_admin),
+                  ("ediciones manuales de los últimos 30 días (u41-u43)", actualizar_manuales_30d)]
+    for nombre, función in pasos:
         print(f" -> {nombre}")
         try:
             nuevo = función(nuevo)
@@ -662,12 +665,12 @@ def main():
     return True
 
 
-def ejecutar(texto_datalog):
+def ejecutar(texto_datalog, completo=True):
     """Para llamarlo desde vmbot_stats1: actualiza el panel y devuelve el texto nuevo del datalog.
        El datalog se trabaja en memoria y NO se guarda aquí. Un fallo del panel no impide devolver lo calculado. """
     _datalog["texto"] = texto_datalog
     try:
-        main()
+        main(completo)
     except Exception as e:
         print(f"\nERROR en el panel ({e}). Se conserva lo calculado hasta ahora del datalog.")
     return _datalog["texto"]

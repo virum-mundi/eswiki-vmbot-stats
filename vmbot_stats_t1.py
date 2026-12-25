@@ -145,6 +145,13 @@ def cerrar_datalog(puntos_log, fuentes_vivas, archivados, solo_panel=False, comp
         except Exception as e:
             print(f"Error en la auditoría mensual: {e}")
     print("\n__________________________| PASO 7: DATALOG Y PANEL |__________________________\n")
+    panel_completo = completo or (ahora.month == 12 and ahora.day == 31)    # el 31-12, siempre completo (para el archivo anual)
+    if not puntos_log and not panel_completo:    # nada que apuntar: solo las tarjetas, sin leer el datalog
+        try:
+            pn.ejecutar("", False)
+        except Exception as e:
+            print(f"Error en el panel: {e}")
+        return
     vivos = None if (solo_panel or not completo) else lg.preparar_registro(site, ahora, fuentes_vivas)     # lo lento, antes de leer la página
     try:
         original = pywikibot.Page(site, LOG_TOTALES).get(force=True)
@@ -165,7 +172,7 @@ def cerrar_datalog(puntos_log, fuentes_vivas, archivados, solo_panel=False, comp
             pn.LEÍDAS[TABLA_STATS] = PAG_TABLA.text    # la tabla (con lo que se hay guardado en esta ejecución): el panel no la vuelve a pedir
         except Exception:
             pass
-        texto = pn.ejecutar(texto)
+        texto = pn.ejecutar(texto, panel_completo)
     except Exception as e:
         print(f"Error en el panel: {e}")
     x = lg.contar_cambios(original, texto, "30d-botones")

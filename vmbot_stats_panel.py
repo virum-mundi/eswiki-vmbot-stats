@@ -12,12 +12,12 @@ from datetime import datetime, timedelta
 import pywikibot
 import wikitextparser as wtp
 from vmbot_stats_panel_arch import archivar_si_procede, poner_año_título
-from vmbot_stats_config import (PANEL, LOG_DASHBRD, TABLA_STATS, TABLA_ESTADO, PAGINA_VEC, LOG_TOTALES, CATEGORIA_CDB, PREFIJO_CDB, CATEGORIA_CAB, PREFIJO_CAB, COLUMNA_VBETA)
+from vmbot_stats_config import (PANEL, TABLA_STATS, TABLA_ESTADO, PAGINA_VEC, LOG_TOTALES, CATEGORIA_CDB, PREFIJO_CDB, CATEGORIA_CAB, PREFIJO_CAB, COLUMNA_VBETA)
 
 # Tras las modificaciones para ahorrar recursos.
 
-# Las tarjetas superiores ya NO se escriben en el panel: sus valores están en los casos del {{#switch:}} de dashlog.
-# El BOT solo escribe 1A, 2A, 5A y 8A. Los demás casos son fórmulas de la wiki, no se toca desde aquí (si un caso contiene {{, _poner_caso no lo escribe).
+# Tarjetas superiores: el bot escribe 4 en el propio panel, las demás son fórmulas de la wiki dentro del panel y no se tocan desde aquí (ahorra en recursos).
+# !!!Importante: He eliminado DASHLOG, ahora todo se hace directamente, ahorra en save.
 # Como esas fórmulas solo se actualizan al renderizar el panel, el bot purga el panel (con forcelinkupdate=True), salvo cuando guarda el propio panel.
 # {{/Totales|...}} con acciones de los registros del año: borr, ocul, bloq, prot, flag. Se lee solo lo nuevo y cada plantilla lleva su propia time stamp.
 # {{/Totales|...}} con ediciones administrativas: tabv, rcdb, desb, otro (se recalculan cada vez).
@@ -52,10 +52,10 @@ def _precargar_categorías(títulos):
     except Exception as e:
         print(f"   AVISO: no se pudieron precargar las categorías ({e}); se consultan una a una.")
 
-SECCION_RANKING = "30d-botones"   # en la página auxiliar cada uso tiene su comentario: <!--nombre--  ...datos...  -->
+SECCION_RANKING = "30d-botones"
 
-CATEGORIAS = {      # clave del #switch de dashlog -> (categoría, prefijo). Solo 8A: 3A, 6A y 7A las calcula la wiki
-    "8A": (CATEGORIA_CAB, PREFIJO_CAB),                                                                     # urgvar
+CATEGORIAS = {      # clave de la tarjeta (<!---TOP:clave--->) -> (categoría, prefijo)
+    "MISC": (CATEGORIA_CAB, PREFIJO_CAB),
 }
 BARRIDO_CDB = (CATEGORIA_CDB, PREFIJO_CDB)
 PLANTILLA_CDB = "Plantilla:Recordatorio CDB"
@@ -171,11 +171,12 @@ def contar_cdb_vencidas():
     return sum(1 for d in días if d <= 0)
 
 def contar_cdb():
-    """Consultas vencias (hoy o antes), para el caso 5A de LOG_DASHBRD. El total (5B) lo calcula la wiki con PAGESINCATEGORY."""
+    """Consultas vencias (hoy o antes), para la tarjeta <!---TOP:CDB--->. El total lo calcula la wiki con PAGESINCATEGORY."""
     return contar_cdb_vencidas()
 
 
-#_________________________ Mantenimiento por días (urgpbr). SIN USO desde que 4A/4B las calcula la wiki; se conserva por si hay que volver atrás _________________________
+#_________________________ SIN USO: Mantenimiento por días (anteriormente urgpbr) _________________________
+# IMPORTANTE: SIN USO desde que se calcula las tarjetas en el panel (antes dashlog); se conserva por si hay que volver atrás. Se podría más adelante, si todo funciona.
 MESES_ES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
             "septiembre", "octubre", "noviembre", "diciembre")
 DÍAS_MANTENIMIENTO = 45      # días anteriores a hoy (desde ayer)
@@ -214,7 +215,7 @@ def _buscar_totales(texto, clave, plantilla="totales"):
         return None
     return m, m.group(1), [v.strip() for v in m.group(2).split("|")[1:]]
 
-_modificaciones = 0     # marcadores del panel (divs y plantillas /Totales) que cambian
+_modificaciones = 0     # marcadores del panel (tarjetas TOP y plantillas /Totales y /Usuario) que cambian
 
 def _anotar_cambio(antes, después):
     """ Cuenta una modificación si el texto ha cambiado de verdad. """
@@ -575,46 +576,31 @@ def actualizar_admin(texto_panel):
             texto_panel = _poner_usuario(texto_panel, clave, nombre, ediciones, estampa)
     return texto_panel
 
-
 #_________________________ Escribir en el panel _________________________
-def _poner_caso(texto, clave, valor):
-    """ Cambia el valor del caso |clave = ... del #switch. Devuelve (texto, estado): 'cambio', 'igual', 'falta' o 'fórmula'. """
-    patrón = re.compile(r'(\|[ \t]*' + re.escape(clave) + r'[ \t]*=[ \t]*)([^|}\n]*?)([ \t]*(?=\n|\||\}\}))')
-    m = patrón.search(texto)
-    if not m:
+def _poner_tarjeta(texto, clave, valor):
+    """ <!---TOP:clave---> N : cambia el número que sigue al comentario (siempre con un espacio entre ambos). Devuelve (texto, estado): 'cambio', 'igual' o 'falta'. """
+    marca = f"<!---TOP:{clave}--->"
+    patrón = re.compile(re.escape(marca) + r'[ \t]*\d*')
+    if not patrón.search(texto):
         return texto, "falta"
-    fin = texto.find("\n", m.end(1))
-    if "{{" in texto[m.end(1):(len(texto) if fin == -1 else fin)]:
-        return texto, "fórmula"           # el caso es una fórmula de la wiki: el bot no la pisa
-    if m.group(2) == str(valor):
-        return texto, "igual"
-    return texto[:m.start(2)] + str(valor) + texto[m.end(2):], "cambio"
+    nuevo = patrón.sub(lambda m: f"{marca} {valor}", texto)
+    return nuevo, ("igual" if nuevo == texto else "cambio")
 
-def actualizar_dashboard(valores):
-    """ Escribe los valores (clave del switch -> valor; None = no se pudo calcular, se deja como está) en dashlog.
-        Devuelve True si ha guardado cambios en esa paágina. """
-    pág = pywikibot.Page(site, LOG_DASHBRD)
-    texto = pág.text
-    nuevo = texto
-    cambiadas = []
+def actualizar_tarjetas(texto_panel, valores):
+    """ Escribe en el panel los valore de las tarjetas (clave -> número; None = no se ha podido calcular, se deja como está).
+        Cada tarjeta que cambia cuenta como un marcador modificado. """
     for clave, valor in valores.items():
         if valor is None:
             continue
-        nuevo, estado = _poner_caso(nuevo, clave, valor)
+        nuevo, estado = _poner_tarjeta(texto_panel, clave, valor)
         if estado == "falta":
-            print(f"   AVISO: no se ha encontrado el caso |{clave} = en [[{LOG_DASHBRD}]].")
-        elif estado == "fórmula":
-            print(f"   AVISO: el caso |{clave} = de [[{LOG_DASHBRD}]] es una fórmula: no se escribe.")
-        elif estado == "cambio":
-            cambiadas.append(f"{clave}={valor}")
-    if nuevo == texto:
-        print(f"   [{LOG_DASHBRD}] sin cambios.")
-        return False
-    pág.text = nuevo
-    n = len(cambiadas)
-    pág.save(summary=f"Bot: Actualizando {n} {'tarea pendiente' if n == 1 else 'tareas pendientes'} para el panel de control.", minor=True)
-    print(f"   [{LOG_DASHBRD}] actualizada: {', '.join(cambiadas)}")
-    return True
+            print(f"   AVISO: no se ha encontrado <!---TOP:{clave}---> en el panel.")
+        elif estado == "igual":
+            print(f"   [TOP:{clave}] sin cambios: {valor}")
+        else:
+            print(f"   [TOP:{clave}] -> {valor}")
+            texto_panel = _anotar_cambio(texto_panel, nuevo)
+    return texto_panel
 
 def _calcular(nombre, función, *args):
     """ corregido: Un fallo en un contador no impide actualizar los demás."""
@@ -630,12 +616,13 @@ def main():
     global _modificaciones
     _modificaciones = 0
     _hora["t"] = None
-    # Valores de las tarjetas: clave del #switch de LOG_DASHBRD -> número (None si no se pudo calcular: no se toca)
+    # Valores de las tarjetas que calcula el bot: clave de <!---TOP:clave--->: número (None si no se pudo calcular: no se toca)
+    # Lo he modificado desde el #switch del dashlog, que ahora ya no sirve más.
     valores = {
-        "1A": _calcular("1A (abiertas del tablón)", contar_abiertas),
-        "2A": _calcular("2A (VEC sin firma)", contar_acciones_sin_firma),
+        "TAB": _calcular("TAB (abiertas del tablón)", contar_abiertas),
+        "VEC": _calcular("VEC (acciones sin firma)", contar_acciones_sin_firma),
+        "CDB": _calcular("CDB (consultas vencidas)", contar_cdb),
     }
-    valores["5A"] = _calcular("5A (CDB vencidas)", contar_cdb)
     for clave, (título, prefijo) in CATEGORIAS.items():
         valores[clave] = _calcular(f"{clave} ({título})", contar_categoría, título, prefijo)
 
@@ -652,7 +639,8 @@ def main():
         return False
 
     nuevo = _anotar_cambio(texto, poner_año_título(texto, año_actual))   # el año del título pasa al actual
-    for nombre, función in (("acciones de los registros (borr, ocul, bloq, prot, flag, ranking)", actualizar_registros),
+    for nombre, función in (("tarjetas superiores (TAB, VEC, CDB, MISC)", lambda t: actualizar_tarjetas(t, valores)),
+                            ("acciones de los registros (borr, ocul, bloq, prot, flag, ranking)", actualizar_registros),
                             ("ediciones administrativas (tabv, rcdb, desb, otro)", actualizar_admin),
                             ("ediciones manuales de los últimos 30 días (u41-u43)", actualizar_manuales_30d)):
         print(f" -> {nombre}")
@@ -661,20 +649,12 @@ def main():
         except Exception as e:
             print(f" -> ERROR ({e}). No se actualiza.")
 
-    # dashlog se guarda antes que el panel: si el panel también se guarda, se vuelve a renderizar con los valores nuevos.
-    try:
-        dash_cambiada = actualizar_dashboard(valores)
-    except Exception as e:
-        print(f" -> ERROR al actualizar [[{LOG_DASHBRD}]] ({e}).")
-        dash_cambiada = False
-
     if nuevo == texto:
-        # El panel no se guarda: se purga siempre con forcelinkupdate=True (sustituye a una edición nula), porque 3A, 4A, 4B, 5B, 6A y 7A las calcula la wiki, y dashlog es una plantilla interna: solo se vuelven a evaluar al regenerar el panel.
-        propia = f"; [[{LOG_DASHBRD}]] actualizada" if dash_cambiada else ""
+        # SI el panel no se guarda, se purga siempre con forcelinkupdate=True (sustituye a una edición nula), porque las tarjetas que calcula la wiki (PAGESINCATEGORY, etc.) solo se vuelven a evaluar al regenerar el panel.
         try:
-            print(f"Panel sin cambios propios{propia}. Purga del panel (forcelinkupdate): {'OK' if pág.purge(forcelinkupdate=True) else 'HA FALLADO'}.")
+            print(f"Panel sin cambios propios. Purga del panel (forcelinkupdate): {'OK' if pág.purge(forcelinkupdate=True) else 'HA FALLADO'}.")
         except Exception as e:
-            print(f"Panel sin cambios propios{propia}. ERROR al purgar el panel ({e}).")
+            print(f"Panel sin cambios propios. ERROR al purgar el panel ({e}).")
         return True
     pág.text = nuevo
     pág.save(summary=f"Bot: Actualizando {_modificaciones} marcadores del panel de control.", minor=True)

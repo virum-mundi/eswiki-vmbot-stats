@@ -51,19 +51,6 @@ def toca_lentas(texto_control, ahora):
         return True
     return franja_lenta(ahora) > datetime.strptime(max(marcas), "%Y%m%d%H").replace(tzinfo=timezone.utc)
 
-def guardar_marca_lentas(site, ahora):
-    """Anota la franja actual en el bloque de backlog (se vuelve a leer la página para no pisar lo que haya cambiado entretanto)."""
-    pág = pywikibot.Page(site, LOG_CIERRES)
-    try:
-        texto = pág.get(force=True)
-    except pywikibot.exceptions.NoPageError:
-        texto = ""
-    nuevo = cc.poner_viñetas(texto, BLOQUE_LENTAS, [franja_lenta(ahora).strftime("%Y%m%d%H")])
-    if nuevo is None:
-        return
-    pág.text = nuevo
-    pág.save(summary="Bot: Actualizando marca de las tareas de ejecución diaria única.", minor=True)
-
 # Añadir luego a documentación en la página del bot:
 # Resoluciones (parámetro 3 de {{desbloqueo revisado}}) con plantilla propia en el almacén: {{/datos|…|resolución|n}}. Son las de ALMACEN_DSB (config).
 # se comparan sin distinguir mayúsculas, pero EXACTAS: sin quitar tildes ("exencion" no es "exención") ni signos. Cualquier otro valor no vacío se cuenta en "misc".
@@ -217,6 +204,8 @@ def iniciar_repaso_estadístico():
 
     control = cc.PáginaControl(site, LOG_CIERRES)
     lentas = toca_lentas(control.texto, ahora)      # pasos 4 y 5 (TAB y VEC): una vez al día
+    if lentas and not FORZAR_LENTAS:
+        control.apuntar(BLOQUE_LENTAS, [franja_lenta(ahora).strftime("%Y%m%d%H")])
     print(f"\n______________________________| PASO 1: CDB |______________________________")
     print(f"\nBuscando CdB recién cerradas en la categoría consultas...\n")
     cc.barrido_categoría(site, CATEGORIA_CDB, control, "CdB en curso", PREFIJO_CDB, "CierreCDB", t_ccdb_reg, t_ecdb_reg,
@@ -454,13 +443,6 @@ def iniciar_repaso_estadístico():
                 print(f"PUNTOS PENDIENTES para Archivo/{año_previo} (añadir a mano): {puntos_prev}")
         else:
             print("-> No se traslada nada al archivo porque la tabla actual no se guardó; se reintentará en la próxima ejecución.")
-
-    # Las tareas lentas (TAB y VEC) se dan por hechas en esta franja solo si la tabla se ha guardado (o no había nada que guardar); si falla, la pasada siguiente las repite.
-    if lentas and not FORZAR_LENTAS and (guardado_ok or not (cambio_global_tabla or puntos_prev)):
-        try:
-            guardar_marca_lentas(site, ahora)
-        except Exception as e:
-            print(f"-> ERROR al guardar la marca de las tareas lentas: {e}. Se repetirán en la próxima pasada.")
 
     # Registro de 30 días (página datalog): puntos por fecha de los cinco tipos
     #  - CDB (cierre y {{Admin}}), CAB y desbloqueos: se fechan hoy (también los del año anterior)

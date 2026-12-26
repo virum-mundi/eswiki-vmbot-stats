@@ -45,7 +45,7 @@ def toca_lentas(texto_control, ahora):
     """ True si todavía no se han hecho las tareas lentas en la franja vigente (o si no hay marca: primera vez). """
     if FORZAR_LENTAS:
         return True
-    marcas = cc.RE_MARCA_LENTA.findall(texto_control)     # <!--marcha-lenta--AAAAMMDDHH-->
+    marcas = cc.MARCHA_LENTA.findall(texto_control)     # <!--marcha-lenta--AAAAMMDDHH-->
     if not marcas:
         return True
     return franja_lenta(ahora) > datetime.strptime(max(marcas), "%Y%m%d%H").replace(tzinfo=timezone.utc)

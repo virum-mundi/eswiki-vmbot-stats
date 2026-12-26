@@ -24,7 +24,7 @@ año_actual = str(ahora.year)
 año_previo = str(ahora.year - 1)
 mes_actual = str(ahora.month)
 fecha_str = ahora.strftime("%d-%m %H:%M")
-HASTA_MINUTO = ahora.replace(second=0, microsecond=0)   # las ediciones de los bots archivadores se leen hasta el inicio de este minuto (sin incluirlo); la próxima ejecución parte de él
+HASTA_MINUTO = ahora.replace(second=0, microsecond=0)   # las ediciones de los bots archivadores se leen hasta el inicio de este minuto (sin incluilo); la próxima ejecución parte de él
 PAG_TABLA = pywikibot.Page(site, TABLA_STATS)   # UNA sola lectura de la tabla por ejecución: todas las funciones usan su texto en caché (antes eran 4 lecturas idénticas)
 
 # Añadir todo esto luego a la página del bot:
@@ -34,7 +34,6 @@ PAG_TABLA = pywikibot.Page(site, TABLA_STATS)   # UNA sola lectura de la tabla p
 # Si el archivador del TAB pasara más de una hora más tarde, sus ediciones se contarían al día siguiente.
 # Con --forzar-tab o --forzar-lentas (spbre todo para pruebas por cmd), las ediciones lentas se hacen en cualquier pasada y no se toca la marca.
 HORA_LENTA_UTC = 2
-BLOQUE_LENTAS = "Ejecución TAB y VEC"
 FORZAR_LENTAS = "--forzar-tab" in sys.argv or "--forzar-lentas" in sys.argv
 
 def franja_lenta(ahora):
@@ -46,7 +45,7 @@ def toca_lentas(texto_control, ahora):
     """ True si todavía no se han hecho las tareas lentas en la franja vigente (o si no hay marca: primera vez). """
     if FORZAR_LENTAS:
         return True
-    marcas = [m for m in cc.leer_viñetas(texto_control, BLOQUE_LENTAS, "") if re.fullmatch(r"\d{10}", m)]
+    marcas = cc.RE_MARCA_LENTA.findall(texto_control)     # <!--marcha-lenta--AAAAMMDDHH-->
     if not marcas:
         return True
     return franja_lenta(ahora) > datetime.strptime(max(marcas), "%Y%m%d%H").replace(tzinfo=timezone.utc)
@@ -212,7 +211,7 @@ def iniciar_repaso_estadístico():
     control = cc.PáginaControl(site, LOG_CIERRES)
     lentas = toca_lentas(control.texto, ahora)      # pasos 4 y 5 (TAB y VEC): una vez al día
     if lentas and not FORZAR_LENTAS:
-        control.apuntar(BLOQUE_LENTAS, [franja_lenta(ahora).strftime("%Y%m%d%H")])
+        control.apuntar_marca(franja_lenta(ahora).strftime("%Y%m%d%H"))
     print(f"\n______________________________| PASO 1: CDB |______________________________")
     print(f"\nBuscando CdB recién cerradas en la categoría consultas...\n")
     cc.barrido_categoría(site, CATEGORIA_CDB, control, "CdB en curso", PREFIJO_CDB, "CierreCDB", t_ccdb_reg, t_ecdb_reg,

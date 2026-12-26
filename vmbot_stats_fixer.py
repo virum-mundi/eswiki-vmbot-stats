@@ -6,7 +6,7 @@ from pywikibot import pagegenerators
 import wikitextparser as wtp
 import re
 from datetime import date, datetime, timedelta, timezone
-from vmbot_stats_t1_crawl import _param, _nombre_plantilla, leer_viñetas, poner_viñetas, leer_ediciones_con_etiqueta
+from vmbot_stats_t1_crawl import _param, _nombre_plantilla, leer_ediciones_con_etiqueta
 from vmbot_stats_config import LOG_CIERRES, TAG_171
 
 # _____________________________________ Prórrogas de consultas de borrado _____________________________________
@@ -20,7 +20,7 @@ from vmbot_stats_config import LOG_CIERRES, TAG_171
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 ARGS_APERTURA = ("2", "3", "4")
 ARGS_CIERRE = ("6", "7", "8")
-SECCIÓN_FECHA = "Fecha prórroga"
+MARCA_PRORROGA = re.compile(r'<!--cdb-prórroga--(\d{14})-->')
 RESUMEN_PRORROGA = "Bot: Realizando ajustes tras prórroga."
 RESUMEN_MARCA = "Bot: Actualizando fecha de prórroga consultas."
 
@@ -61,8 +61,8 @@ def _fecha_creación(page):
 
 def aplicar_fecha_cierre(texto, fecha_prórroga, fecha_creación=None):
     """ texto_nuevo, o None si no hay nada que cambiar. Dos comprobaciones sobre {{ActualCDB}}, en UNA sola modificación del texto:
-         1) fecha de cierre (parámetros 6, 7 y 8) distinta de fecha_prórroga -> se pone fecha_prórroga;
-         2) si se da fecha_creación (función sin argumentos qu e devuelve la fecha de creación de la página, o None): si la fecha de apertura (param. 2, 3 y 4) no coincide con ella, se ajusta. fecha_creación solo se llama si la fecha de apertura se puede interpretar.
+         1- fecha de cierre (parámetros 6, 7 y 8) distinta de fecha_prórroga -> se pone fecha_prórroga.
+         2- si se da fecha_creación (funcion sin argumentos qu e devuelve la fecha de creación de la página, o None): si la fecha de apertura (param. 2, 3 y 4) no coincide con ella, se ajusta. fecha_creación solo se llama si la fech ade apertura se puede interpretar.
         Sin {{ActualCDB}} lanza SinActualCDB. """
     parsed = wtp.parse(texto)                # sin quitar comentarios: el texto se vuelve a escribir entero
     actual = next((t for t in parsed.templates if _nombre_plantilla(t) == "actualcdb"), None)
@@ -81,24 +81,28 @@ def aplicar_fecha_cierre(texto, fecha_prórroga, fecha_creación=None):
     return str(parsed) if cambiado else None
 
 def _guardar_marca(backlog, marca):
-    """Pone la marca en el bloque "Fecha prórroga" (se vuelve a leer la página para no pisar lo que haya cambiado entretanto)."""
+    """ Pone la marca cdb-prórroga (se vuelve a leer la página para no pisar lo que haya cambiado entretanto). """
     try:
         texto = backlog.get(force=True)
     except pywikibot.exceptions.NoPageError:
         texto = ""
-    nuevo = poner_viñetas(texto, SECCIÓN_FECHA, [marca])
-    if nuevo is None:
+    línea = f"<!--cdb-prórroga--{marca}-->"
+    if MARCA_PRORROGA.search(texto):
+        nuevo = MARCA_PRORROGA.sub(línea, texto, count=1)
+    else:
+        nuevo = texto.rstrip("\n") + f"\n\n{línea}\n"
+    if nuevo == texto:
         return
     backlog.text = nuevo
     backlog.save(summary=RESUMEN_MARCA, minor=True)
 
 def fechar_consultas_prueba(site, *_):
-    """ Lee las ediciones con la etiqueta de prórrogas desde la marca del bloque "Fecha prórroga" y aplica aplicar_fecha_cierre en cada consulta prorrogada (con la fecha de su prórroga más reciente). UN guardado por consulta y solo si algo cambia. Si una consulta falla, la marca no pasa de ella y se reintenta en la próxima pasada (los demás argumentos que pasa el principal ya no se usan). """
+    """ Lee las ediciones con la etiqueta de prórrogas desde la marca cdb-prórroga y aplica aplicar_fecha_cierre en cada consulta prorrogada (con la fecha de su prórroga más reciente). UN guardado por consulta y solo si algo cambia. Si una consulta falla, la marca no pasa de ella y se reintenta en la próxima pasada (los demás argumentos que pasa el principal ya no se usan). """
     backlog = pywikibot.Page(site, LOG_CIERRES)
-    marcas = leer_viñetas(backlog.text, SECCIÓN_FECHA, "")
-    desde = max(marcas) if marcas else ""
-    if not re.fullmatch(r"\d{14}", desde):
-        print(f"-> AVISO: falta la marca del bloque «{SECCIÓN_FECHA}» (14 dígitos, AAAAMMDDHHMMSS) en [[{LOG_CIERRES}]]; no se revisan prórrogas.")
+    marca = MARCA_PRORROGA.search(backlog.text)
+    desde = marca.group(1) if marca else ""
+    if not desde:
+        print(f"-> AVISO: falta la marca <!--cdb-prórroga--AAAAMMDDHHMMSS--> en [[{LOG_CIERRES}]]; no se revisan prórrogas.")
         return
     desde_dt = datetime.strptime(desde, "%Y%m%d%H%M%S")
     try:

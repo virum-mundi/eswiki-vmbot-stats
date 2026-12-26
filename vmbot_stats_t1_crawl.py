@@ -3,6 +3,8 @@
 # 1a. Se compara con las páginas de control en el espacio del bot (ausencia vs. presencia).
 # 2. Función de repaso de historiales con etiquetas generadas por el filtro.
 
+# He cambiado el formao en backlog - ajustar (borrar este comentario más adelante)
+
 import pywikibot
 from pywikibot import pagegenerators
 import wikitextparser as wtp
@@ -45,8 +47,8 @@ def _sin_cierre(líneas):
     return [ln for ln in líneas if '-->' not in ln]
 
 def contar_cambios(texto, título, líneas):
-    """Líneas añadidas + líneas quitadas en el bloque respecto a lo que hay en "texto".
-       Si una línea sale y otra entra son dos cambios (no uno, como mostraría una diff)."""
+    """ Líneas añadidas + líneas quitadas en el bloque respecto a lo que hay en "texto".
+        Si una línea sale y otra entra son dos cambios (no uno, como mostraría una diff). """
     sec = _bloque(texto, título)
     antes = set(_líneas_bloque(texto[sec[0]:sec[1]])) if sec else set()
     después = set(_sin_cierre(líneas))
@@ -64,14 +66,17 @@ def poner_viñetas(texto, título, líneas):
         return None
     return texto.rstrip("\n") + f"\n\n<!-- {título} --\n" + "".join(ln + "\n" for ln in líneas) + "-->\n"
 
+MARCHA_LENTA = re.compile(r'<!--marcha-lenta--(\d{10})-->')
+
 class PáginaControl:
-    """La página de control se lee una vez al empezar;
-       cada barrido consulta su bloque con abiertas() y anota con apuntar() lo que quiere dejar en él;
-       guardar() hace el único guardado de tods la ejecución."""
+    """ La página de control se  lee una vez al empezar;
+        cada barrido consulta su bloque con abiertas() y anota con apuntar() lo que quiere dejar en él.
+        guardar() hace el único guardado de tods la ejecución. """
     def __init__(self, site, título):
         self.pag = pywikibot.Page(site, título)
         self.texto = self.pag.text                    # una página inexistente da "": no hace falta exists() (otra consulta)
         self.pendientes = {}                          # {nombre del bloque: [líneas]}
+        self.marca = None                             # AAAAMMDDHH de la pasada lenta
 
     def abiertas(self, título_sección, prefijo_ruta):
         return leer_viñetas(self.texto, título_sección, prefijo_ruta)
@@ -79,10 +84,13 @@ class PáginaControl:
     def apuntar(self, título_sección, viñetas):
         self.pendientes[título_sección] = viñetas
 
+    def apuntar_marca(self, marca):
+        self.marca = marca
+
     def guardar(self):
-        """Un único guardado. Se vuelve a leer la página y los cambios de cada sección se aplican sobre ese texto, así no se pisa lo que haya podido editar otro proceso mientras tanto.
-           Devuelve True sí ha guardado."""
-        if not self.pendientes:
+        """ Un único guardado. Se vuelve a leer la página y los cambios de cada sección se aplican sobre ese texto, así no se pisa lo que haya podido editar otro proceso mientras tanto.
+            Devuelve True sí ha guardado. """
+        if not self.pendientes and not self.marca:
             return False
         try:
             texto = self.pag.get(force=True)
@@ -95,6 +103,15 @@ class PáginaControl:
                 cambios += contar_cambios(nuevo, título, viñetas)      # líneas añadidas + quitadas (antes de sustituir el texto)
                 nuevo = cambiado
         self.pendientes = {}
+        if self.marca:
+            línea = f"<!--marcha-lenta--{self.marca}-->"
+            if línea not in nuevo:
+                if MARCHA_LENTA.search(nuevo):
+                    nuevo = MARCHA_LENTA.sub(línea, nuevo, count=1)
+                else:
+                    nuevo = nuevo.rstrip("\n") + f"\n\n{línea}\n"
+                cambios += 1
+            self.marca = None
         if not cambios:
             return False
         palabra = "cambio realizado" if cambios == 1 else "cambios realizados"

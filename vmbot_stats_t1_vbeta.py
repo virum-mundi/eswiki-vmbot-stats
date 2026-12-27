@@ -12,7 +12,8 @@ import vmbot_stats_t1_sysop as so
 import vmbot_stats_t1_archv as ar
 import vmbot_stats_t1_diffs as dh
 import vmbot_stats_datalog as lg
-from vmbot_stats_config import (TABLA_STATS, LOG_TOTALES, ALMACEN, BOT_PROPIO, RUTA_BASE_TAB2, SECCIONES_TAB2, PAGINA_VEC2, CODIGO_VEC2, ALMACEN_V02)
+import vmbot_stats_t1 as t1
+from vmbot_stats_config import (TABLA_STATS, LOG_TOTALES, ALMACEN, BOT_PROPIO, RUTA_BASE_TAB2, SECCIONES_TAB2, PAGINA_VEC2, CODIGO_VEC2, ALMACEN_V02, LOG_CIERRES)
 
 # Solo lee la página si su última edición es posterior a la fecha de V02BETA en /Fechas y no es una revisión que vbeta ya haya evaluado.
 # Cuenta lo firmado desd ela fecha de V02BETA hasta el inicio del minuto de esta ejecución.
@@ -425,6 +426,7 @@ def main(prueba=False):
     try:
         texto_log = pywikibot.Page(site, LOG_TOTALES).get(force=True)
         ultimas, inexistentes = consultar_ultimas(site, list(códigos))
+        texto_control = pywikibot.Page(site, LOG_CIERRES).get(force=True)
     except Exception as e:
         print(f"-> No se pudo comprobar si hay cambios en TAB2 y VEC2 ({e}). Se reintentará en la próxima ejecución.")
         return False
@@ -441,6 +443,9 @@ def main(prueba=False):
     if not cambiadas:
         print(f"-> VBETA: sin cambios en TAB2 ni VEC2 desde {fecha:%d-%m-%Y %H:%M}. Nada que hacer.")
         return
+    if not prueba and not t1.toca_lentas(texto_control, ahora):     # pasada rápida: solo se vacía |biblios=, sin puntuar ni anotar nada
+        r_tab = analizar_tab2(site, [(cód, t) for t, cód in secciones.items() if t in cambiadas], fecha, hasta, año_actual)
+        return None if r_tab["ok"] else False
     print(f"\n______________________________| VBETA: TAB2 y VEC2 |______________________________\n")
     print(f"Ventana de lectura: de {fecha:%d-%m-%Y %H:%M} a {hasta:%d-%m-%Y %H:%M} UTC (sin incluir el final)." + ("  [PRUEBA: no se guarda nada]" if prueba else ""))
     print(f"Páginas con cambios: {len(cambiadas)} ({', '.join(secciones.get(t, CODIGO_VEC2) for t in [*secciones, PAGINA_VEC2] if t in cambiadas)}).\n")

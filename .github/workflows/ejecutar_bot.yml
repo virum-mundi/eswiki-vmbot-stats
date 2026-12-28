@@ -44,10 +44,6 @@ jobs:
           os.chmod('user-password.py', 0o600)
           EOF
         
-      - name: Run stats t2 (tabla estado tab)
-        run: python vmbot_stats_t2.py
-        continue-on-error: true
-
       - name: Auditoría anual (t1)
         run: python vmbot_stats_t1_audit.py
         continue-on-error: true
@@ -57,6 +53,6 @@ jobs:
         run: python vmbot_stats_t1_vbeta.py
         continue-on-error: true
 
-      - name: Run stats t1 (tabla estadísticas sysops ** ahora integra la auditoría mensual y el panel de control)
+      - name: Run stats t1 (tabla estadísticas sysops ** ahora integra la auditoría mensual, el panel de control y el estado del tablón (t2))
         if: ${{ !cancelled() }}
         run: python vmbot_stats_t1.py

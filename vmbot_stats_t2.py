@@ -1,4 +1,3 @@
-
 #------------------------------------------------------------------------------------------------------------------------------#
 # SCRIPT PRINCIPAL de actualización de ESTADO DEL TABLÓN: [[WP:Bibliotecarios/Estado actual del tablón de los bibliotecarios]] #
 #------------------------------------------------------------------------------------------------------------------------------#
@@ -9,7 +8,7 @@ import re
 from datetime import datetime, timezone, timedelta
 from pywikibot.textlib import TimeStripper
 import vmbot_stats_t2_audit as au  # script de auditoría anual
-from vmbot_stats_config import (TABLA_ESTADO, RUTA_BASE_TAB)
+from vmbot_stats_config import (LOG_CIERRES, TABLA_ESTADO, RUTA_BASE_TAB)
 
 site = pywikibot.Site('es', 'wikipedia')
 ahora_utc = datetime.now(timezone.utc)
@@ -89,10 +88,6 @@ def calcular_categoría_tiempo(texto_entrada, ts, ahora_dt):
     elif días <= 90: return "2"
     else: return "3"
 
-def generar_formato_firma_wp(ahora_dt):
-    mes_texto = MESES_ES[ahora_dt.month - 1]
-    return ahora_dt.strftime(f"%H:%M %d {mes_texto} %Y (UTC\u200b)")
-
 def hay_estructura_mensual(sufijo):
     """ True si el archivo del año en curso ya está dividido por meses (existe .../AAAA/01). """
     return pywikibot.Page(site, f"{RUTA_BASE_TAB}{sufijo}/{año_actual}/01").exists()
@@ -115,40 +110,62 @@ def auditoría_histórica_arch(sufijo, ahora_dt, estructura_mensual):
         total_archivado = au.contar_respuestas_en_wikitexto(page_hist.text)
     return total_archivado
 
-def analizar_solicitudes_tab():
+# La tabla vive en LOG_CIERRES, caso $tabla2 del #switch; la fecha (AAAAMMDDHHMMSS, UTC), en el caso $fecha2.
+# El formato visible lo pone la wiki con {{#time:}}.
+_PATRÓN_FECHA = re.compile(r'(\|\s*\$fecha2\s*=[ \t]*)(\d*)')
+
+def _poner_fecha(texto, fecha):
+    if _PATRÓN_FECHA.search(texto):
+        return _PATRÓN_FECHA.sub(lambda m: m.group(1) + fecha, texto, count=1)
+    nuevo, n = re.subn(r'[ \t]*(\|\s*\$tabla2\s*=)', lambda m: f" | $fecha2 = {fecha} {m.group(1)}", texto, count=1)
+    if not n:
+        raise ValueError(f"falta el caso $tabla2 en [[{LOG_CIERRES}]]")
+    return nuevo
+
+def componer_resumen(secciones, marcadores=0, especial=None):
+    """ Resumen de edición del guardado de LOG_CIERRES. """
+    if especial:
+        return especial
+    partes = []
+    if secciones:
+        partes.append(f"{secciones} {'sección' if secciones == 1 else 'secciones'} del estado del TAB")
+    if marcadores:
+        partes.append(f"{marcadores} {'marcador' if marcadores == 1 else 'marcadores'} del panel")
+    return "Bot: Actualizando " + (" y ".join(partes) or "registro de fecha") + "."
+
+def actualizar_tabla(txt_stats):
+    """ Recibe el texto de LOG_CIERRES y devuelve (texto nuevo, nº de secciones cambiadas, resumen especial o None). NO guarda. """
     ahora_dt = ahora_utc
     ts = TimeStripper(site)
-    p_stats = pywikibot.Page(site, TABLA_ESTADO)
-    txt_stats = p_stats.text
     parsed_stats = wtp.parse(txt_stats)
-    
-    match_marca_corriente = re.search(r'<!--\s*NO BORRAR\s*--\s*Marca-año:(\d{4})/corriente\s*-->', txt_stats, re.IGNORECASE)
-    año_tab = int(match_marca_corriente.group(1)) if match_marca_corriente else año_actual
-        
+
     print(f"\n===========================================================================")
     print(f"                        VMBot-Stats para estado TAB                        ")
     print(f"===========================================================================\n")
     print(f"Iniciando escaneo de los tablones activos:")
     
-    if año_actual > año_tab:
-        txt_stats = au.ejecutar_cambio_anual_tablon(site, TABLA_ESTADO, PAGINAS_TAB, año_actual, año_tab)
-        parsed_stats = wtp.parse(txt_stats)
-        año_tab = año_actual
-        print(" -> Continuando con la primera tarea habitual del año nuevo...")
-        
-    if ahora_dt.month == 1 and ahora_dt.day >= 10 and "control-bot" in txt_stats:
-        str_día_hito = str(ahora_dt.day).zfill(2)
-        str_mes_hito = MESES_ES[ahora_dt.month - 1]
-        print(f"\n[AUDITORÍA ANUAL] Etiqueta de control detectada el {str_día_hito} de {str_mes_hito}.")
-        txt_actualizado = au.recalcular_diciembre_anterior(site, txt_stats, RUTA_BASE_TAB, PAGINAS_TAB, año_actual - 1, año_actual)
-        p_stats.text = txt_actualizado
-        p_stats.save(summary="Bot: Ejecutando auditoría de control de diciembre del año anterior.", minor=True)
-        txt_stats = txt_actualizado
-        parsed_stats = wtp.parse(txt_stats)
-    
-    match_mes_tabla = re.search(r'Última actualización del \[\[Usuario:VMBot-Stats\|bot\]\]:\s*\d{2}:\d{2}\s+\d{2}\s+([a-z]{3})', txt_stats, re.IGNORECASE)
-    mes_tabla_str = match_mes_tabla.group(1).lower() if match_mes_tabla else ""
-    mes_actual_sistema_str = MESES_ES[ahora_dt.month - 1].lower()
+    # Cambio de año y auditoría de diciembre: la marca y el histórico viven en TABLA_ESTADO
+    marca = au.PATRÓN_MARCA.search(pywikibot.Page(site, TABLA_ESTADO).get(force=True))
+    if not marca or int(marca.group(1)) > año_actual:
+        print(f" -> AVISO: falta la marca de año en [[{TABLA_ESTADO}]] (o no es válida). No se toca la tabla.")
+        return txt_stats, 0, None
+    cambio_anual = False
+    if año_actual > int(marca.group(1)):
+        txt_stats = au.ejecutar_cambio_anual_tablon(site, TABLA_ESTADO, txt_stats, PAGINAS_TAB, año_actual, int(marca.group(1)))
+        cambio_anual = True
+    elif ahora_dt.month == 1 and ahora_dt.day >= 10 and marca.group(2).lower() == "control-bot":
+        print("\n[AUDITORÍA ANUAL] Etiqueta de control detectada.")
+        try:
+            au.recalcular_diciembre_anterior(site, TABLA_ESTADO, RUTA_BASE_TAB, PAGINAS_TAB, año_actual - 1, año_actual)
+        except Exception as e:
+            print(f" -> ERROR en la auditoría de diciembre ({e}). Se reintentará.")
+    parsed_stats = wtp.parse(txt_stats)
+
+    match_fecha = _PATRÓN_FECHA.search(txt_stats)
+    fecha_vieja = match_fecha.group(2) if match_fecha else ""
+    fecha_vieja_dt = datetime.strptime(fecha_vieja, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc) if len(fecha_vieja) == 14 else None
+    mes_tabla_str = MESES_ES[fecha_vieja_dt.month - 1] if fecha_vieja_dt else ""
+    mes_actual_sistema_str = MESES_ES[ahora_dt.month - 1]
     
     es_nuevo_mes = (mes_tabla_str != "" and mes_tabla_str != mes_actual_sistema_str)
     entradas_stats = {}
@@ -214,7 +231,6 @@ def analizar_solicitudes_tab():
     print(f"\n[PASO FINAL]: Analizando actualización de la tabla...\n")
 
     secciones_modificadas = 0
-    resumen_edición = "Bot: Actualizando datos del tablón de anuncios."
     
     for t_m in parsed_stats.templates:
         if au.es_partab(t_m):
@@ -235,7 +251,6 @@ def analizar_solicitudes_tab():
                 tiene_estructura_mensual = estructura_mensual[cod_m]
                 
                 if es_nuevo_mes:
-                    resumen_edición = "Bot: Ejecutando ajuste mensual de los archivados de este año."
                     print(f"[HITO NUEVO MES] Detectada discordancia de mes ({mes_tabla_str} -> {mes_actual_sistema_str}).")
                     print(f" -> Recalculando total de meses anteriores acumulados para [{cod_m}]...")
                     val_x_nuevo = 0
@@ -261,28 +276,32 @@ def analizar_solicitudes_tab():
                     print(f"Editando datos actuales para [{cod_m}]...")
 
     txt_stats = str(parsed_stats)
-    forzar_latido_12h = False
-    match_fecha_vieja = re.search(r'Última actualización del \[\[Usuario:VMBot-Stats\|bot\]\]:\s*([^\n]*)', txt_stats)
-    if match_fecha_vieja:
-        fecha_vieja_dt = ts.timestripper(match_fecha_vieja.group(1))
-        if fecha_vieja_dt:
-            if fecha_vieja_dt.tzinfo is None: fecha_vieja_dt = fecha_vieja_dt.replace(tzinfo=timezone.utc)
-            if (ahora_dt - fecha_vieja_dt) >= timedelta(hours=12): forzar_latido_12h = True
-            
+    # sin fecha todavía (primera vez) o con 12 h de antigüedad: se escribe
+    forzar_latido_12h = not fecha_vieja_dt or (ahora_dt - fecha_vieja_dt) >= timedelta(hours=12)
+
     cambio_datos_tabla = (secciones_modificadas > 0)
-    if cambio_datos_tabla or forzar_latido_12h:
-        nueva_firma_fecha = generar_formato_firma_wp(ahora_dt)
-        patrón_fecha_bot = r'(Última actualización del \[\[Usuario:VMBot-Stats\|bot\]\]:\s*)([^\n]*)'
-        if re.search(patrón_fecha_bot, txt_stats): txt_stats = re.sub(patrón_fecha_bot, rf'\g<1>{nueva_firma_fecha}', txt_stats)
-        else: txt_stats = txt_stats + f"\nÚltima actualización del [[Usuario:VMBot-Stats|bot]]: {nueva_firma_fecha}"
-        if not es_nuevo_mes and cambio_datos_tabla:
-            resumen_edición = f"Bot: Actualizando datos para {secciones_modificadas} secciones del tablón." if secciones_modificadas != 1 else "Bot: Actualizando datos para 1 sección del tablón."
-        elif not cambio_datos_tabla: 
-            resumen_edición = "Bot: Actualizando registro de fecha."
-        p_stats.text = txt_stats
-        p_stats.save(summary=resumen_edición, minor=True)
-        print(f"\n¡Tabla actualizada! -> Resumen: '{resumen_edición}'")
-    else: print("-> La tabla está al día; sin cambios.")
+    if not (cambio_datos_tabla or forzar_latido_12h or cambio_anual):
+        print("-> La tabla está al día; sin cambios.")
+        return txt_stats, 0, None
+
+    txt_stats = _poner_fecha(txt_stats, ahora_dt.strftime("%Y%m%d%H%M%S"))
+    especial = None
+    if cambio_anual:
+        especial = "Bot: Ajuste anual de la tabla del tablón."
+    elif es_nuevo_mes:
+        especial = "Bot: Ejecutando ajuste mensual de los archivados de este año."
+    return txt_stats, secciones_modificadas, especial
+
+def analizar_solicitudes_tab():
+    """ Uso suelto (python vmbot_stats_t2.py). En el workflow lo llama vmbot_stats_panel. """
+    pág = pywikibot.Page(site, LOG_CIERRES)
+    original = pág.get(force=True)
+    nuevo, secciones, especial = actualizar_tabla(original)
+    if nuevo != original:
+        resumen = componer_resumen(secciones, especial=especial)
+        pág.text = nuevo
+        pág.save(summary=resumen, minor=True)
+        print(f"\n¡Tabla actualizada! -> Resumen: '{resumen}'")
 
 if __name__ == "__main__":
     analizar_solicitudes_tab()

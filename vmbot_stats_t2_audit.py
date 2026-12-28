@@ -1,7 +1,9 @@
 
-# AUDITORÍA ANUAL para Script 2: Archivado del año saliente del TAB (no toca el estado actual del tablon).
-# Inserta bajo la tabla los históricos del año saliente: TOTAL de entradas de cada sección.
-# Se activa la primera edición del año nuevo (cuando la tabla ya se ha reinjiciado manualmente mediante plantilla).
+# AUDITORÍA ANUAL para Script 2: Archivado del año saliente del Estado TAB.
+# Actualcización reciente para ahorrar recursos:
+#  - Las filas /Partab se encuentran ahora en backlog (las guarda el panel); el histórico /Archivo y la marca de año siguen en la propia tabla (se guarda aquí).
+# Inserta bajo la tabla los históricos de laño saliente: TOTAL de entradas de cada sección.
+# Se activa en la primera ejecución del año nuevo, sin pasos manuales.
 # Vuelve a repasar una vez tras el cambio a 10 de enero (para incluir últimos pasos del bot archivador).
 
 import pywikibot
@@ -39,98 +41,78 @@ def contar_respuestas_en_wikitexto(txt_h):
 
     return cuenta
 
-def ejecutar_cambio_anual_tablon(site, TABLA_STATS, PAGINAS_TAB, año_actual, año_tab):
+PATRÓN_MARCA = re.compile(r'<!--\s*NO BORRAR\s*--\s*Marca-año:(\d{4})/(corriente|control-bot)\s*-->', re.IGNORECASE)
+
+def _marca(año, estado):
+    return f"<!--NO BORRAR -- Marca-año:{año}/{estado}-->"
+_SECCIONES_SIN_USO = {"TABG3RR": "|TABOCUL=0"}      # columna antigua: se mantiene en las líneas del histórico
+
+def ejecutar_cambio_anual_tablon(site, TABLA_ESTADO, txt_log, PAGINAS_TAB, año_actual, año_tab):
+    """ En TABLA_ESTADO añade la línea /Archivo del año saliente y pone la marca control-bot (un solo guardado).
+        Devuelve el texto de LOG_CIERRES con las filas a cero (NO lo guarda). Si algo falla, no se reinicia nada. """
     print(f"\n[ALERTA ANUAL] Detectado cambio de año ({año_tab} -> {año_actual}). Inicializando reajustes...")
-    p_tab = pywikibot.Page(site, TABLA_STATS)
-    txt_t = p_tab.text
-    parsed = wtp.parse(txt_t)
+    parsed = wtp.parse(txt_log)
 
-    totales_antes_de_dic = {}
-    totales_solo_dic = {}
+    totales = {}
+    for t in parsed.templates:
+        if es_partab(t):
+            cod = t.get_arg("1").value.strip() if t.get_arg("1") else ""
+            if cod in PAGINAS_TAB:
+                val = t.get_arg("ARCH").value.strip() if t.get_arg("ARCH") else ""
+                m = re.fullmatch(r'(\d+)\s*\+\s*(-?\d+)', val)
+                totales[cod] = (int(m.group(1)), int(m.group(2))) if m else (int(val) if val.isdigit() else 0, 0)
+    faltan = [cod for cod in PAGINAS_TAB if cod not in totales]
+    if faltan:
+        raise ValueError(f"faltan filas /Partab en el log ({', '.join(faltan)}); no se reinicia nada")
 
-    for cod in PAGINAS_TAB.keys():
-        totales_antes_de_dic[cod] = 0
-        totales_solo_dic[cod] = 0
+    p_tab = pywikibot.Page(site, TABLA_ESTADO)
+    txt_t = p_tab.get(force=True)
+    nuevo = txt_t
+    if re.search(r'/Archivo\s*\|\s*' + str(año_tab) + r'\s*\|', txt_t):
+        print(f" -> La línea del archivo histórico de {año_tab} ya existe; no se añade de nuevo.")
+    else:
+        m = re.search(r'\{\{\s*lista de columnas dinámica[\s\S]*?contenido\s*=[ \t]*\n?', txt_t, re.IGNORECASE)
+        if not m:
+            raise ValueError("no se encontró el contenedor del histórico; no se reinicia nada")
+        línea = f"{{{{/Archivo|{año_tab}" + "".join(
+            f"|{cod}={totales[cod][0]}+{totales[cod][1]}{_SECCIONES_SIN_USO.get(cod, '')}" for cod in PAGINAS_TAB) + "}}\n"
+        nuevo = txt_t[:m.end()] + línea + txt_t[m.end():]
+        print(f" -> Línea del archivo histórico de {año_tab} creada en formato X+Y.")
+    p_tab.text = PATRÓN_MARCA.sub(_marca(año_actual, "control-bot"), nuevo, count=1)
+    p_tab.save(summary=f"Bot: AUDITORÍA ANUAL: Añadiendo el histórico de {año_tab}.", minor=True)
 
     for t in parsed.templates:
         if es_partab(t):
-            cod_m = t.get_arg("1").value.strip() if t.get_arg("1") else ""
-            if cod_m in totales_antes_de_dic:
-                val_arch = t.get_arg("ARCH").value.strip() if t.get_arg("ARCH") else "0"
-                match_fracción = re.search(r'^(\d+)\s*\+\s*(\d+)$', val_arch)
-                if match_fracción:
-                    totales_antes_de_dic[cod_m] = int(match_fracción.group(1))
-                    totales_solo_dic[cod_m] = int(match_fracción.group(2))
-                else:
-                    totales_antes_de_dic[cod_m] = int(val_arch) if val_arch.isdigit() else 0
-                    totales_solo_dic[cod_m] = 0
-
-    línea_archivo_nueva = f"{{{{/Archivo|{año_tab}"
-    for cod_m in PAGINAS_TAB.keys():
-        x_previo = totales_antes_de_dic[cod_m]
-        y_dic = totales_solo_dic[cod_m]
-        línea_archivo_nueva += f"|{cod_m}={x_previo}+{y_dic}"
-    línea_archivo_nueva += "}}"
-
-    txt_mod = txt_t
-    txt_mod = re.sub(
-        r'<!--\s*NO BORRAR\s*--\s*Marca-año:\d{4}/corriente\s*-->',
-        f'<!--NO BORRAR -- Marca-año:{año_actual}/control-bot-->',
-        txt_mod
-    )
-
-    patrón_contenedor = r'(\{\{\s*lista de columnas dinámica[\s\S]*?contenido\s*=\s*)([\s\S]*?)(\}\})'
-    match_cont = re.search(patrón_contenedor, txt_mod, re.IGNORECASE)
-    if not match_cont:
-        print(f" -> AVISO: no se encontró el contenedor de archivos históricos; no se añade la línea de {año_tab}.")
-    elif f"/Archivo|{año_tab}" in match_cont.group(2):
-        print(f" -> La línea del archivo histórico de {año_tab} ya existe; no se añade de nuevo.")
-    else:
-        i = match_cont.start(2)
-        txt_mod = txt_mod[:i] + f"{línea_archivo_nueva}\n" + txt_mod[i:]
-        print(f" -> Plantilla del archivo histórico de {año_tab} creada en formato X+Y.")
-
-    parsed_mod = wtp.parse(txt_mod)
-    params_a_resetear = ["A0", "A1", "A2", "A3", "A9", "P0", "P1", "P2", "P3", "P9", "RE"]
-    for t in parsed_mod.templates:
-        if es_partab(t):
-            for p_k in params_a_resetear:
+            for p_k in ["A0", "A1", "A2", "A3", "A9", "P0", "P1", "P2", "P3", "P9", "RE"]:
                 t.set_arg(p_k, "0")
             t.set_arg("ARCH", "0+0")
 
-    p_tab.text = str(parsed_mod)
-    p_tab.save(summary="Bot: AUDITORÍA ANUAL: Ejecutando ajustes anuales de la tabla de estado del tablón.", minor=True)
-    print(" -> Reajuste anual de la tabla completado. Continuará con normalidad.")
-    return p_tab.text
+    return str(parsed)
 
-def recalcular_diciembre_anterior(site, txt_página, RUTA_BASE_TAB, PAGINAS_TAB, año_viejo, año_actual):
-    parsed = wtp.parse(txt_página)
+def recalcular_diciembre_anterior(site, TABLA_ESTADO, RUTA_BASE_TAB, PAGINAS_TAB, año_viejo, año_actual):
+    """ Cierra las cifras de la línea /Archivo de año_viejo y devuelve la marca a corriente (un solo guardado). """
+    p_tab = pywikibot.Page(site, TABLA_ESTADO)
+    original = p_tab.get(force=True)
+    parsed = wtp.parse(original)
+    línea = next((t for t in parsed.templates if t.name.strip().endswith("/Archivo")
+                  and t.get_arg("1") and t.get_arg("1").value.strip() == str(año_viejo)), None)
+    if línea is None:
+        raise ValueError(f"no se encontró la línea /Archivo de {año_viejo}")
 
-    dict_auditoría_dic = {}
-    for cod_m, sufijo in PAGINAS_TAB.items():
-        page_dic = pywikibot.Page(site, f"{RUTA_BASE_TAB}{sufijo}/{año_viejo}/12")
-        cuenta_dic = contar_respuestas_en_wikitexto(page_dic.text) if page_dic.exists() else 0
-        dict_auditoría_dic[cod_m] = cuenta_dic
-        print(f" -> [AUDITORÍA] Calculadas {cuenta_dic} respuestas reales para diciembre de [{cod_m}].")
+    for cod, sufijo in PAGINAS_TAB.items():
+        arg = línea.get_arg(cod)
+        m = re.fullmatch(r'(\d+)\s*\+\s*(-?\d+)', arg.value.strip()) if arg else None
+        if not m:
+            continue
+        base = f"{RUTA_BASE_TAB}{sufijo}/{año_viejo}"
+        if pywikibot.Page(site, f"{base}/01").exists():       # archivo mensual: meses anteriores + diciembre
+            dic = pywikibot.Page(site, f"{base}/12")
+            total = int(m.group(1)) + (contar_respuestas_en_wikitexto(dic.text) if dic.exists() else 0)
+        else:                                                  # archivo anual: se cuenta la página entera
+            anual = pywikibot.Page(site, base)
+            total = contar_respuestas_en_wikitexto(anual.text) if anual.exists() else int(m.group(1)) + int(m.group(2))
+        línea.set_arg(cod, str(total))
+        print(f" -> [AUDITORÍA] {año_viejo} [{cod}]: {total}")
 
-    for t in parsed.templates:
-        if t.name.strip().endswith("/Archivo"):
-            arg_año = t.get_arg("1").value.strip() if t.get_arg("1") else ""
-            if arg_año == str(año_viejo):
-                for cod_m, cuenta_real_dic in dict_auditoría_dic.items():
-                    if t.get_arg(cod_m):
-                        val_param = t.get_arg(cod_m).value.strip()
-                        match_v = re.search(r'^(\d+)\s*\+\s*(\d+)$', val_param)
-                        if match_v:
-                            val_x = int(match_v.group(1))
-                            suma_final_cerrada = val_x + cuenta_real_dic
-                            t.set_arg(cod_m, str(suma_final_cerrada))
-                break
-
-    txt_página = str(parsed)
-    txt_página = re.sub(
-        r'<!--\s*NO BORRAR\s*--\s*Marca-año:\d{4}/control-bot\s*-->',
-        f'<!--NO BORRAR -- Marca-año:{año_actual}/corriente-->',
-        txt_página
-    )
-    return txt_página
+    p_tab.text = PATRÓN_MARCA.sub(_marca(año_actual, "corriente"), str(parsed), count=1)
+    p_tab.save(summary=f"Bot: AUDITORÍA ANUAL: Cerrando las cifras de {año_viejo}.", minor=True)

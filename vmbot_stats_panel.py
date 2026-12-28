@@ -12,11 +12,14 @@ from datetime import datetime, timedelta
 import pywikibot
 import wikitextparser as wtp
 from vmbot_stats_panel_arch import archivar_si_procede, poner_año_título
-from vmbot_stats_config import (PANEL, TABLA_STATS, TABLA_ESTADO, PAGINA_VEC, LOG_TOTALES, CATEGORIA_CDB, PREFIJO_CDB, CATEGORIA_CAB, PREFIJO_CAB, COLUMNA_VBETA)
+import vmbot_stats_t2 as t2
+from vmbot_stats_config import (PANEL, TABLA_STATS, LOG_CIERRES, PAGINA_VEC, LOG_TOTALES, CATEGORIA_CDB, PREFIJO_CDB, CATEGORIA_CAB, PREFIJO_CAB, COLUMNA_VBETA)
 
-# Tras las modificaciones para ahorrar recursos.
+# Tras las modificaciones para ahorrar recursos:
+# - añado otra modificación del 28.12 para reducir aún más el número de llamadas y guardados:
 
-# Tarjetas superiores: el bot escribe 4 en el propio panel, las demás son fórmulas de la wiki dentro del panel y no se tocan desde aquí (ahorra en recursos).
+# Tarjetas superiores: el bot escribe 4 (TAB, VEC, CDB, MAS) en el #switch de backlog, junto con la tabla del tablón ($tabla2), en UN solo guardado.
+# Las demás son fórmulas de la wiki dentro del panel y no se tocan desde aquí.
 # !!!Importante: He eliminado DASHLOG, ahora todo se hace directamente, ahorra en save.
 # Como esas fórmulas solo se actualizan al renderizar el panel, el bot purga el panel (con forcelinkupdate=True), salvo cuando guarda el propio panel.
 # {{/Totales|...}} con acciones de los registros del año: borr, ocul, bloq, prot, flag. Se lee solo lo nuevo y cada plantilla lleva su propia time stamp.
@@ -54,8 +57,8 @@ def _precargar_categorías(títulos):
 
 SECCION_RANKING = "30d-botones"
 
-CATEGORIAS = {      # clave de la tarjeta (<!---TOP:clave--->) -> (categoría, prefijo)
-    "MISC": (CATEGORIA_CAB, PREFIJO_CAB),
+CATEGORIAS = {      # clave del #switch de LOG_CIERRES -> (categoría, prefijo)
+    "MAS": (CATEGORIA_CAB, PREFIJO_CAB),
 }
 BARRIDO_CDB = (CATEGORIA_CDB, PREFIJO_CDB)
 PLANTILLA_CDB = "Plantilla:Recordatorio CDB"
@@ -106,10 +109,10 @@ _FIRMA_FINAL = re.compile(
     re.IGNORECASE)
 
 #_________________________ Tabla del tablón (solo las abiertas) _________________________
-def contar_abiertas():
-    """ Suma todos los parámetros con nombre de las plantillas /Partab de TABLA_ESTADO, salvo RE y ARCH.
+def contar_abiertas(texto):
+    """ Suma todos los parámetros con nombre de las plantillas /Partab de LOG_CIERRES, salvo RE y ARCH.
         El primer parámetro (nombre de la sección) no tiene nombre y se ignora. """
-    parsed = wtp.parse(pywikibot.Page(site, TABLA_ESTADO).text)
+    parsed = wtp.parse(texto)
     total = 0
     filas = 0
     for t in parsed.templates:
@@ -122,7 +125,9 @@ def contar_abiertas():
             valor = a.value.strip()
             if valor.isdigit():
                 total += int(valor)
-    print(f"   {filas} filas /Partab leídas en [[{TABLA_ESTADO}]].")
+    print(f"   {filas} filas /Partab leídas en [[{LOG_CIERRES}]].")
+    if not filas:
+        raise ValueError("no hay filas /Partab")
     return total
 
 
@@ -171,7 +176,7 @@ def contar_cdb_vencidas():
     return sum(1 for d in días if d <= 0)
 
 def contar_cdb():
-    """Consultas vencias (hoy o antes), para la tarjeta <!---TOP:CDB--->. El total lo calcula la wiki con PAGESINCATEGORY."""
+    """Consultas vencias (hoy o antes), para la tarjeta CDB. El total lo calcula la wiki con PAGESINCATEGORY."""
     return contar_cdb_vencidas()
 
 
@@ -215,7 +220,7 @@ def _buscar_totales(texto, clave, plantilla="totales"):
         return None
     return m, m.group(1), [v.strip() for v in m.group(2).split("|")[1:]]
 
-_modificaciones = 0     # marcadores del panel (tarjetas TOP y plantillas /Totales y /Usuario) que cambian
+_modificaciones = 0     # marcadores del panel (plantillas /Totales y /Usuario) que cambian
 
 def _anotar_cambio(antes, después):
     """ Cuenta una modificación si el texto ha cambiado de verdad. """
@@ -576,31 +581,29 @@ def actualizar_admin(texto_panel):
             texto_panel = _poner_usuario(texto_panel, clave, nombre, ediciones, estampa)
     return texto_panel
 
-#_________________________ Escribir en el panel _________________________
-def _poner_tarjeta(texto, clave, valor):
-    """ <!---TOP:clave---> N : cambia el número que sigue al comentario (siempre con un espacio entre ambos). Devuelve (texto, estado): 'cambio', 'igual' o 'falta'. """
-    marca = f"<!---TOP:{clave}--->"
-    patrón = re.compile(re.escape(marca) + r'[ \t]*\d*')
-    if not patrón.search(texto):
+#_________________________ Tarjetas y tabla en LOG_CIERRES _________________________
+def _poner_caso(texto, clave, valor):
+    """ Cambia el número del caso |clave= N del #switch. Devuelve (texto, estado): 'cambio', 'igual' o 'falta'. """
+    inicio = texto.find("{{#switch:")
+    patrón = re.compile(r'(\|\s*' + re.escape(clave) + r'\s*=[ \t]*)\d*')
+    if inicio < 0 or not patrón.search(texto, inicio):
         return texto, "falta"
-    nuevo = patrón.sub(lambda m: f"{marca} {valor}", texto)
+    nuevo = texto[:inicio] + patrón.sub(lambda m: f"{m.group(1)}{valor}", texto[inicio:], count=1)
     return nuevo, ("igual" if nuevo == texto else "cambio")
 
-def actualizar_tarjetas(texto_panel, valores):
-    """ Escribe en el panel los valore de las tarjetas (clave -> número; None = no se ha podido calcular, se deja como está).
-        Cada tarjeta que cambia cuenta como un marcador modificado. """
+def actualizar_tarjetas(texto, valores):
+    """ valores: clave -> número (None = no se ha podido calcular, se deja como está). Devuelve (texto, nº de cambios). """
+    cambios = 0
     for clave, valor in valores.items():
         if valor is None:
             continue
-        nuevo, estado = _poner_tarjeta(texto_panel, clave, valor)
+        texto, estado = _poner_caso(texto, clave, valor)
         if estado == "falta":
-            print(f"   AVISO: no se ha encontrado <!---TOP:{clave}---> en el panel.")
-        elif estado == "igual":
-            print(f"   [TOP:{clave}] sin cambios: {valor}")
-        else:
-            print(f"   [TOP:{clave}] -> {valor}")
-            texto_panel = _anotar_cambio(texto_panel, nuevo)
-    return texto_panel
+            print(f"   AVISO: no se ha encontrado el caso |{clave}= en [[{LOG_CIERRES}]].")
+            continue
+        print(f"   [{clave}] {'sin cambios:' if estado == 'igual' else '->'} {valor}")
+        cambios += estado == "cambio"
+    return texto, cambios
 
 def _calcular(nombre, función, *args):
     """ corregido: Un fallo en un contador no impide actualizar los demás."""
@@ -612,20 +615,42 @@ def _calcular(nombre, función, *args):
         print(f" -> {nombre}: ERROR ({e}). No se actualiza.")
         return None
 
-def main(completo=True):
-    """ completo=False: solo las tarjetas superiores (las estadísticas se actualizan una vez al día). """
-    global _modificaciones
-    _modificaciones = 0
-    _hora["t"] = None
-    # Valores de las tarjetas que calcula el bot: clave de <!---TOP:clave--->: número (None si no se pudo calcular: no se toca)
-    # Lo he modificado desde el #switch del dashlog, que ahora ya no sirve más.
+def actualizar_log():
+    """ Tabla del tablón ($tabla2) y tarjetas superiores en LOG_CIERRES: una lectura fresca y UN solo guardado. """
+    pág = pywikibot.Page(site, LOG_CIERRES)
+    original = pág.get(force=True)      # fresco: stats1 puede haber guardado la página en esta misma ejecución
+    texto, secciones, especial = original, 0, None
+    try:
+        texto, secciones, especial = t2.actualizar_tabla(original)
+    except Exception as e:
+        print(f" -> Tabla del tablón: ERROR ({e}). No se actualiza.")
+
     valores = {
-        "TAB": _calcular("TAB (abiertas del tablón)", contar_abiertas),
+        "TAB": _calcular("TAB (abiertas del tablón)", contar_abiertas, texto),     # de la tabla recién calculada
         "VEC": _calcular("VEC (acciones sin firma)", contar_acciones_sin_firma),
         "CDB": _calcular("CDB (consultas vencidas)", contar_cdb),
     }
     for clave, (título, prefijo) in CATEGORIAS.items():
         valores[clave] = _calcular(f"{clave} ({título})", contar_categoría, título, prefijo)
+    texto, cambios = actualizar_tarjetas(texto, valores)
+
+    if texto == original:
+        print(f"[[{LOG_CIERRES}]] sin cambios.")
+        return
+    resumen = t2.componer_resumen(secciones, cambios, especial)
+    pág.text = texto
+    pág.save(summary=resumen, minor=True)
+    print(f"[[{LOG_CIERRES}]] guardada: {resumen}")
+
+def main(completo=True):
+    """ completo=False: solo LOG_CIERRES (tarjetas y tabla); las estadísticas se actualizan una vez al día. """
+    global _modificaciones
+    _modificaciones = 0
+    _hora["t"] = None
+    try:                    # antes del panel, para que la purga ya vea los valores nuevos
+        actualizar_log()
+    except Exception as e:
+        print(f" -> ERROR en [[{LOG_CIERRES}]] ({e}). No se actualiza.")
 
     pág = pywikibot.Page(site, PANEL)
     texto = pág.text
@@ -640,7 +665,7 @@ def main(completo=True):
         return False
 
     nuevo = _anotar_cambio(texto, poner_año_título(texto, año_actual))   # el año del título pasa al actual
-    pasos = [("tarjetas superiores (TAB, VEC, CDB, MISC)", lambda t: actualizar_tarjetas(t, valores))]
+    pasos = []
     if completo:        # estadísticas: solo en la pasada diaria
         pasos += [("acciones de los registros (borr, ocul, bloq, prot, flag, ranking)", actualizar_registros),
                   ("ediciones administrativas (tabv, rcdb, desb, otro)", actualizar_admin),
@@ -660,14 +685,14 @@ def main(completo=True):
             print(f"Panel sin cambios propios. ERROR al purgar el panel ({e}).")
         return True
     pág.text = nuevo
-    pág.save(summary=f"Bot: Actualizando {_modificaciones} marcadores del panel de control.", minor=True)
+    pág.save(summary=t2.componer_resumen(0, _modificaciones), minor=True)
     print("\nPanel actualizado.")
     return True
 
 
 def ejecutar(texto_datalog, completo=True):
-    """Para llamarlo desde vmbot_stats1: actualiza el panel y devuelve el texto nuevo del datalog.
-       El datalog se trabaja en memoria y NO se guarda aquí. Un fallo del panel no impide devolver lo calculado. """
+    """ Para llamarlo desde vmbot_stats1: actualiza el panel y devuele el texto nuevo del datalog.
+       El datalog se trabaja en memoria y NO se guarda aquí. Un fallo del panel no impide devolver lo calculado """
     _datalog["texto"] = texto_datalog
     try:
         main(completo)

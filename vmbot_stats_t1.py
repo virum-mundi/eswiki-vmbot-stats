@@ -144,7 +144,7 @@ def cerrar_datalog(puntos_log, fuentes_vivas, archivados, solo_panel=False, comp
         except Exception as e:
             print(f"Error en la auditoría mensual: {e}")
     print("\n__________________________| PASO 7: DATALOG Y PANEL |__________________________\n")
-    panel_completo = completo or (ahora.month == 12 and ahora.day == 31)    # el 31-12, siempre completo (para el archivo anual)
+    panel_completo = completo or (ahora.month, ahora.day) in ((12, 31), (1, 1))    # 31-12 y 1-1: panel completo en todas las pasadas
     if not puntos_log and not panel_completo:    # nada que apuntar: solo las tarjetas, sin leer el datalog
         try:
             pn.ejecutar("", False)

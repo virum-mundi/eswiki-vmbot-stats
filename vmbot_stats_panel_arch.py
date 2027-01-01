@@ -41,15 +41,13 @@ def transformar(texto, año):
         return t2
 
     t = texto
-    # 1) Botones redondos de la izquierd: sin enlace, letra más gris; el de arriba, con los colores del os demás
-    t = sub(r'\[\[[^\]|]+\|(<span style="display: flex; width: 32px[^"]*">[^<]*</span>)\]\]',
-            lambda m: m.group(1).replace("#718096", GRIS_LETRA), t, "botones con enlace", 3)
-    t = sub(r"background-color: #e6f2ff; color: #1d8cf8; border: 1px solid #1d8cf8;",
-            f"background-color: #f4f7f9; color: {GRIS_LETRA}; border: 1px solid #e1e8ed;", t, "botón superior", 1)
+    # 1) Botones redondos de la izquierda: sin enlace y letra gris
+    t = sub(r'\[\[[^\]|]+\|<span (title="[^"]*" class="vmp-navlink")>([^<]*)</span>\]\]',
+            lambda m: f'<span {m.group(1)} style="color: {GRIS_LETRA}">{m.group(2)}</span>', t, "botones con enlace", 4)
+    t = sub(r'class="vmp-nav vmp-nav-on">', f'class="vmp-nav" style="color: {GRIS_LETRA}">', t, "botón superior", 1)
 
     # 2) Fondo del logo: de azul a gris
-    t = sub(r'(<div style="[^"]*?)background-color: #1d8cf8;([^"]*">\[\[Archivo:Wikipedia Administrator\.svg)',
-            lambda m: m.group(1) + f"background-color: {GRIS_LOGO};" + m.group(2), t, "fondo del logo", 1)
+    t = sub(r'<div class="vmp-logo">', f'<div class="vmp-logo" style="background-color: {GRIS_LOGO}">', t, "fondo del logo", 1)
 
     # 3) Fecha final del enlace de xtools (-MM-DD actuales -> -12-31) y {{CURRENTYEAR}} -> año en texto
     t = sub(r"-\s*\{\{\s*CURRENTMONTH2\s*\}\}\s*-\s*\{\{\s*CURRENTDAY2\s*\}\}", "-12-31", t,
@@ -64,9 +62,9 @@ def transformar(texto, año):
     # 5) Plantillas {{/xxx}} -> {{../../xxx}}
     t = sub(r"\{\{\s*/", "{{../../", t, "plantillas {{/...", None)
 
-    # 6) Tarjetas de arriba (urg...): valores a raya; enlaces de "resolver" sin enlace y en gris
-    t = sub(r'(<div id="urg\w+" class="vmp-num">).*?(</div>)', lambda m: m.group(1) + RAYA + m.group(2), t,
-            "valores de las tarjetas de arriba", 8, re.S)
+    # 6) Tarjetas de arriba (vmp-act): valores a raya; enlaces de "resolver" sin enlace y en gris
+    t = sub(r'(<div class="vmp-card vmp-act">\s*<div><div class="vmp-label">.*?</div><div class="vmp-num">).*?(</div>)',
+            lambda m: m.group(1) + RAYA + m.group(2), t, "valores de las tarjetas de arriba", 8, re.S)
     t = sub(r"\[\[[^\]|]+\|('''resolver''')\]\]",
             lambda m: f'<span style="color: {GRIS_RESOLVER}">' + m.group(1) + "</span>", t, "enlaces de resolver")
 
@@ -78,15 +76,15 @@ def transformar(texto, año):
             lambda m: "[[" + m.group(1) + "/Archivo/" + str(año) + "|ver todo]]", t,
             "enlace de ediciones manuales", 1)
 
-    # 8) Título: "| Archivo" en gris al final del título (antes del año)
-    t = sub(r'(<span style="font-size: 16px; font-weight: bold; color: #2d3748;">Panel de control de los bibliotecarios.*?)(</span>)(?=\s*<span style="font-size: 12px)',
-            lambda m: m.group(1) + ' <span style="color: #bbbbbb"><small>|</small></span> <span style="color: ' + GRIS_ARCHIVO + '">Archivo</span>' + m.group(2),
-            t, "título del panel (| Archivo)", 1, re.S)
+    # 8) Título: "| Archivo" en gris al final del título
+    t = sub(r'(<span class="vmp-head-title">[^<]*)(</span>)',
+            lambda m: m.group(1) + f' <span style="color: #bbbbbb"><small>|</small></span> <span style="color: {GRIS_ARCHIVO}">Archivo</span>' + m.group(2),
+            t, "título del panel (| Archivo)", 1)
 
     # Comprobación final: lo que no debería quedar
     for patrón, qué in ((r"\{\{\s*CURRENT(?:YEAR|MONTH2|DAY2)", "queda algún {{CURRENT...}}"),
                         (r"\{\{\s*/", "queda alguna plantilla {{/..."),
-                        (r"#1d8cf8", "queda algún azul #1d8cf8"),
+                        (r"vmp-nav-on", "queda algún botón resaltado"),
                         (r"adminstats/es\.wikipedia\.org\|", "queda el enlace de xtools sin fechas")):
         if re.search(patrón, t, re.I):
             avisos.append(qué)

@@ -685,10 +685,12 @@ def main(completo=True):
             print(f"Panel sin cambios propios. ERROR al purgar el panel ({e}).")
         return True
     pág.text = nuevo
-    pág.save(summary=t2.componer_resumen(0, _modificaciones), minor=True)
+    resumen = t2.componer_resumen(0, _modificaciones)
+    if poner_año_título(texto, año_actual) != texto:    # el título aún tenía el año anterior: es el reinicio anual
+        resumen = resumen.replace("Bot:", "Bot: AUDITORÍA ANUAL:", 1)
+    pág.save(summary=resumen, minor=True)
     print("\nPanel actualizado.")
     return True
-
 
 def ejecutar(texto_datalog, completo=True):
     """ Para llamarlo desde vmbot_stats1: actualiza el panel y devuele el texto nuevo del datalog.

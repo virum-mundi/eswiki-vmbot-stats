@@ -111,11 +111,20 @@ def _leer_actual(texto):
     c = _CONTROL.search(plantilla)
     return (a.group(1) if a else None), (c.group(1) if c else None)
 
+def crear_categoría_cdb(site, año, mes):
+    nombre = "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split()[mes - 1]
+    cat = pywikibot.Page(site, f"Categoría:Wikipedia:Consultas de borrado de {nombre} de {año}")
+    if not cat.exists():
+        cat.text = f"{{{{CDBCat}}}}\n[[Categoría:Wikipedia:Consultas de borrado de {año}|{mes}]]"
+        cat.save(summary="Bot: Creando categoría pendiente de consultas de borrado.", minor=False)
+
 def main():
     site = pywikibot.Site('es', 'wikipedia')
     ahora = datetime.now(timezone.utc)
     mes_actual = str(ahora.month)
     fecha_str = ahora.strftime("%d-%m %H:%M")
+
+    crear_categoría_cdb(site, ahora.year, ahora.month)    # antes de las comprobaciones: también en enero
 
     p_tab = pywikibot.Page(site, TABLA_STATS)
     texto = p_tab.text

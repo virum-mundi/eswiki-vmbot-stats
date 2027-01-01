@@ -11,7 +11,7 @@ from vmbot_stats_config import TABLA_STATS, COLUMNA_VBETA
 
 RESUMEN = "Bot: Nuevo año detectado, archivando tabla y reiniciando. ¡Feliz Año Nuevo!"
 AVISO_ARCHIVO = ('{{Aviso|encabezado=<div style="padding: 4px; text-align: center">Esta es una página de archivo de la tabla estadística</div>|imagen=}}')
-CABECERA_ARCHIVO = ('<div style="text-align: center; margin-top: 30px">\'\'\'<big>Tabla estadística de YYYY (archivo)</big>\'\'\'<br>Método actualización: \'\'\'[[VMBot|Usuario:VMBot-Stats]]\'\'\'</div>')
+CABECERA_ARCHIVO = ('<div style="text-align: center; margin-top: 30px">\'\'\'<big>Tabla estadística de YYYY (archivo)</big>\'\'\'<br>Archivado por [[Usuario:VMBot-Stats|VMBot]]</div>')
 
 # Cambio en vez de importar que sean todos parámetros locales, así no se dispersa.
 # Plantillas de la tabla, con subpágina relativa ({{/Sysop|...}}) o ruta completa. Sin llaves anidadas (¿se dice amindadas? no lo sé).
@@ -39,9 +39,13 @@ def preparar_archivo(texto, año):
         raise ValueError("No se encontró ninguna plantilla /Actual ni /Intro que sustituir.")
     if _RESTO_PLANTILLAS.search(nuevo):
         raise ValueError("Queda alguna plantilla /Actual, /Intro, /Archivo o /Fechas sin tratar (¿llaves anidadas?).")
-    return nuevo
+    return nuevo.replace("bibliotecarios]]", "bibliotecarios/Archivo]]")
+
+# Fila entera (con su salto de línea) de una plantilla /Sysop marcada como ex bibliotecario.
+_FILA_EX = re.compile(r'(?m)^[ \t]*\{\{\s*[^{}|]*?/Sysop\s*\|[^{}]*\|\s*stat\s*=\s*\$ex\s*(?:\|[^{}]*)?\}\}[ \t]*\r?\n')
 
 def reiniciar_tabla(texto, año_nuevo):
+    texto = _FILA_EX.sub('', texto)    # los ex bibliotecarios quedan solo en el archivo
     texto = _PLANTILLA_SYSOP.sub(lambda m: _PARAM_NUMÉRICO.sub(r'\g<1>0', _PARAM_VBETA.sub(r'\g<1>0+0', m.group(0))), texto)
 
     def _actual(m):
@@ -62,6 +66,12 @@ def copiar_plantilla_sysop(site, año):
     dest.text = orig.text
     dest.save(summary=f"Bot: Creando plantilla Sysop para el archivo de {año}.", minor=False)
     print(f"-> Plantilla copiada en [[{dest.title()}]].")
+
+def crear_categoría_cdb(site, año):
+    cat = pywikibot.Page(site, f"Categoría:Wikipedia:Consultas de borrado de {año}")
+    if not cat.exists():
+        cat.text = f"{{{{CDBCat}}}}\n{{{{Categoría contenedor}}}}\n\n[[Categoría:Wikipedia:{año}]]\n[[Categoría:Wikipedia:Consultas de borrado por año]]"
+        cat.save(summary="Bot: Creando categoría pendiente de consultas de borrado.", minor=False)
 
 def main():
     site = pywikibot.Site('es', 'wikipedia')
@@ -99,6 +109,9 @@ def main():
     p_tab.text = texto_nuevo
     p_tab.save(summary=RESUMEN, minor=False)
     print(f"-> Tabla reiniciada para {año_actual}. ¡Feliz Año Nuevo!")
+
+    # 3) Categoría de las consultas de borrado del año nuevo
+    crear_categoría_cdb(site, año_actual)
 
 
 if __name__ == "__main__":

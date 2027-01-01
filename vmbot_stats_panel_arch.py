@@ -9,10 +9,9 @@ import pywikibot
 
 GRIS_LETRA = "#a0aec0"           # letra de los botones redondos de la izquierda
 GRIS_LOGO = "#a0aec0"            # fondo del logo de la esquina superior izquierda
-GRIS_RESOLVER = "#aaaaaa"        # la palabra "resolver" de las tarjetas de arriba
+GRIS_RESOLVER = "#aaaaaa"        # "inactivo" y "archivado" en el pie de las tarjetas
 GRIS_ARCHIVO = "#aaaaaa"         # la palabra "Archivo" que se añade al título
 RAYA = "—"                       # valor de las tarjetas de arriba
-PREFIJOS_30D = ("u2", "u4")      # ids de {{/Usuario|...}} de las columnas de 30 días (se quedan solo con el id)
 CLAVES_CON_ESTAMPA = ("borr", "ocul", "bloq", "prot", "flag")
 PATRON_TITULO = re.compile(r"(Año actual:\s*''')(\d{4})(''')")      # cabecera del panel: Año actual: '''YYYY'''
 
@@ -44,7 +43,8 @@ def transformar(texto, año):
     # 1) Botones redondos de la izquierda: sin enlace y letra gris
     t = sub(r'\[\[[^\]|]+\|<span (title="[^"]*" class="vmp-navlink")>([^<]*)</span>\]\]',
             lambda m: f'<span {m.group(1)} style="color: {GRIS_LETRA}">{m.group(2)}</span>', t, "botones con enlace", 4)
-    t = sub(r'class="vmp-nav vmp-nav-on">', f'class="vmp-nav" style="color: {GRIS_LETRA}">', t, "botón superior", 1)
+    t = sub(r'class="vmp-nav vmp-nav-on">([^<]*)</div>',
+            lambda m: f'class="vmp-nav"><span class="vmp-navlink" style="color: {GRIS_LETRA}">{m.group(1)}</span></div>', t, "botón superior", 1)
 
     # 2) Fondo del logo: de azul a gris
     t = sub(r'<div class="vmp-logo">', f'<div class="vmp-logo" style="background-color: {GRIS_LOGO}">', t, "fondo del logo", 1)
@@ -54,10 +54,14 @@ def transformar(texto, año):
             "mes y día del enlace de xtools", 1, re.I)
     t = sub(r"\{\{\s*CURRENTYEAR\s*\}\}", str(año), t, "{{CURRENTYEAR}}", None, re.I)
 
-    # 3) Columnas de 30 días: las plantillas /Usuario se quedan solo con el id (la propia plantilla se encarga del texto)
-    p30 = "|".join(re.escape(x) for x in PREFIJOS_30D)
-    t = sub(r"\{\{\s*/Usuario\s*\|\s*((?:" + p30 + r")\d)\s*(?:\|[^{}]*)?\}\}", r"{{../../Usuario|\1}}", t,
-            "plantillas /Usuario de 30 días", 6)
+    # 4) Columnas de 30 días: en el archivo no tienen sentido, se quitan enteras (título, filas y "ver todo")
+    t = sub(r'<div class="vmp-list">\s*<div class="vmp-list-head">Últimos 30 días</div>.*?<div class="vmp-more">[^\n]*?</div>\s*</div>[ \t]*\n',
+            '', t, "columnas de 30 días", 2, re.S)
+
+    # La columna del año conserva su ancho (media caja): rejilla de dos columnas con la segunda vacía; en pantallas estrechas, una sola
+    t = sub(r'<div class="vmp-cols">',
+            '<div class="vmp-cols" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(max(240px, 40%), 1fr))">',
+            t, "ancho de las columnas", 2)
 
     # 5) Plantillas {{/xxx}} -> {{../../xxx}}
     t = sub(r"\{\{\s*/", "{{../../", t, "plantillas {{/...", None)
@@ -65,13 +69,18 @@ def transformar(texto, año):
     # 6) Tarjetas de arriba (vmp-act): valores a raya; enlaces de "resolver" sin enlace y en gris
     t = sub(r'(<div class="vmp-card vmp-act">\s*<div><div class="vmp-label">.*?</div><div class="vmp-num">).*?(</div>)',
             lambda m: m.group(1) + RAYA + m.group(2), t, "valores de las tarjetas de arriba", 8, re.S)
-    t = sub(r"\[\[[^\]|]+\|('''resolver''')\]\]",
-            lambda m: f'<span style="color: {GRIS_RESOLVER}">' + m.group(1) + "</span>", t, "enlaces de resolver")
+    inactivo = f"<span style=\"color: {GRIS_RESOLVER}\">''inactivo''</span>"
+    t = sub(r"\[\[[^\]|]+\|'''resolver'''\]\]", lambda m: inactivo, t, "enlaces de resolver", 7)
+    t = sub(r'(<div class="vmp-foot">)inactivo(</div>)', lambda m: m.group(1) + inactivo + m.group(2), t, "inactivo de la tarjeta Otros", 1)
+    # 6b) "ver tabla" se quita entero, para que la tarjeta quede como las demás de arriba
+    t = sub(r'<div class="vmp-sub">\[\[[^\]]*\|ver tabla\]\]</div>', '', t, "enlace ver tabla", 1)
+    # 6c) Tarjetas de abajo: los enlaces del pie pasan a ser el texto "archivado" (cursiva, mismo gris que "resolver")
+    t = sub(r'(<div class="vmp-foot">)[^\n]*\[[^\n]*(</div>)',
+            lambda m: m.group(1) + f"<span style=\"color: {GRIS_RESOLVER}\">''archivado''</span>" + m.group(2),
+            t, "pies de las tarjetas de abajo", 8)
 
     # 7) Rankings: título de la columna del año y enlaces "ver todo"
     t = sub(r">Año en curso</div>", ">Datos anuales</div>", t, "títulos de las columnas del año", 2)
-    t = sub(r"\[\[xtools:adminstats/es\.wikipedia\.org\|ver todo\]\]", "&nbsp;", t,
-            "enlace de xtools de la 2.ª columna", 1)
     t = sub(r"\[\[(Wikipedia:Bibliotecarios/Estadísticas de ediciones administrativas manuales)\|ver todo\]\]",
             lambda m: "[[" + m.group(1) + "/Archivo/" + str(año) + "|ver todo]]", t,
             "enlace de ediciones manuales", 1)
@@ -81,10 +90,12 @@ def transformar(texto, año):
             lambda m: m.group(1) + f' <span style="color: #bbbbbb"><small>|</small></span> <span style="color: {GRIS_ARCHIVO}">Archivo</span>' + m.group(2),
             t, "título del panel (| Archivo)", 1)
 
+    t = t.replace("bibliotecarios]]", "bibliotecarios/Archivo]]")    # categoría de archivo
     # Comprobación final: lo que no debería quedar
     for patrón, qué in ((r"\{\{\s*CURRENT(?:YEAR|MONTH2|DAY2)", "queda algún {{CURRENT...}}"),
                         (r"\{\{\s*/", "queda alguna plantilla {{/..."),
                         (r"vmp-nav-on", "queda algún botón resaltado"),
+                        (r"Últimos 30 días", "queda alguna columna de 30 días"),
                         (r"adminstats/es\.wikipedia\.org\|", "queda el enlace de xtools sin fechas")):
         if re.search(patrón, t, re.I):
             avisos.append(qué)
